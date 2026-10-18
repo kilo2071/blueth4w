@@ -1,0 +1,176 @@
+diff --git a/cmd/wInd3x/cmd_restore.go b/cmd/wInd3x/cmd_restore.go
+index a302967..ba1f60d 100644
+--- a/cmd/wInd3x/cmd_restore.go
++++ b/cmd/wInd3x/cmd_restore.go
+@@ -4,6 +4,8 @@ import (
+ 	"context"
+ 	"fmt"
+ 	"log/slog"
++	"os"
++	"path/filepath"
+ 	"time"
+ 
+ 	"github.com/spf13/cobra"
+@@ -16,13 +18,90 @@ import (
+ 
+ var restoreFull bool
+ var restoreVersion string
++var restoreFirmwarePath string
++var restorePrepareOnly bool
++var restoreBackupPath string
++
++func backupStorage(h *usbms.Host, output string) error {
++	lastLBA, blockSize, err := h.ReadCapacity()
++	if err != nil {
++		return fmt.Errorf("reading storage capacity: %w", err)
++	}
++	if blockSize == 0 || blockSize > 1<<20 {
++		return fmt.Errorf("refusing implausible block size %d", blockSize)
++	}
++	if _, err := os.Stat(output); err == nil {
++		return fmt.Errorf("backup destination already exists: %s", output)
++	} else if !os.IsNotExist(err) {
++		return fmt.Errorf("checking backup destination: %w", err)
++	}
++	if err := os.MkdirAll(filepath.Dir(output), 0755); err != nil {
++		return fmt.Errorf("creating backup directory: %w", err)
++	}
++
++	partial := output + ".partial"
++	f, err := os.OpenFile(partial, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
++	if err != nil {
++		return fmt.Errorf("creating backup: %w", err)
++	}
++	closed := false
++	defer func() {
++		if !closed {
++			_ = f.Close()
++		}
++	}()
++
++	totalBlocks := uint64(lastLBA) + 1
++	totalBytes := totalBlocks * uint64(blockSize)
++	slog.Info("Backing up storage", "blocks", totalBlocks, "block_size", blockSize, "bytes", totalBytes, "output", output)
++	const blocksPerRead = uint64(256)
++	lastPercent := uint64(101)
++	for lba := uint64(0); lba < totalBlocks; {
++		count := blocksPerRead
++		if remaining := totalBlocks - lba; count > remaining {
++			count = remaining
++		}
++		data, err := h.ReadBlocks(uint32(lba), uint16(count), blockSize)
++		if err != nil {
++			return fmt.Errorf("backup stopped at LBA %d; partial file retained at %s: %w", lba, partial, err)
++		}
++		if _, err := f.Write(data); err != nil {
++			return fmt.Errorf("writing backup at LBA %d: %w", lba, err)
++		}
++		lba += count
++		percent := lba * 100 / totalBlocks
++		if percent != lastPercent {
++			fmt.Printf("%d%%...\r", percent)
++			lastPercent = percent
++		}
++	}
++	fmt.Println("100%")
++	if err := f.Sync(); err != nil {
++		return fmt.Errorf("syncing backup: %w", err)
++	}
++	if err := f.Close(); err != nil {
++		return fmt.Errorf("closing backup: %w", err)
++	}
++	closed = true
++	if err := os.Rename(partial, output); err != nil {
++		return fmt.Errorf("finalizing backup: %w", err)
++	}
++	slog.Info("Storage backup complete", "output", output, "bytes", totalBytes)
++	return nil
++}
+ 
+ var restoreCmd = &cobra.Command{
+ 	Use:   "restore",
+-	Short: "Restore iPod to stock firmware",
+-	Long:  "Restores an iPod to stock/factory firmware from DFU mode, downloading everything necessary along the way. You _will_ lose all data stored on the device.",
++	Short: "Prepare recovery mode or restore iPod firmware",
++	Long:  "Moves an iPod from DFU into recovery mode, then optionally writes stock or explicitly supplied firmware. A full restore erases device data.",
+ 	Args:  cobra.ExactArgs(0),
+ 	RunE: func(cmd *cobra.Command, args []string) error {
++		if restorePrepareOnly && (restoreFull || restoreFirmwarePath != "" || restoreBackupPath != "") {
++			return fmt.Errorf("--prepare-only cannot be combined with --full, --firmware, or --backup")
++		}
++		if restoreBackupPath != "" && (restoreFull || restoreFirmwarePath != "") {
++			return fmt.Errorf("--backup cannot be combined with --full or --firmware")
++		}
+ 
+ 		app, err := newAny()
+ 		if err != nil {
+@@ -51,13 +130,27 @@ var restoreCmd = &cobra.Command{
+ 			}
+ 		}
+ 
+-		firmware, err := cache.Get(&app.App, cache.PayloadKindFirmwareUpstream)
+-		if err != nil {
+-			return fmt.Errorf("could not get firmware: %w", err)
++		var firmware []byte
++		if !restorePrepareOnly && restoreBackupPath == "" {
++			if restoreFirmwarePath != "" {
++				firmware, err = os.ReadFile(restoreFirmwarePath)
++				if err != nil {
++					return fmt.Errorf("could not read firmware %q: %w", restoreFirmwarePath, err)
++				}
++				if len(firmware) == 0 {
++					return fmt.Errorf("firmware %q is empty", restoreFirmwarePath)
++				}
++				slog.Info("Using supplied firmware", "path", restoreFirmwarePath, "bytes", len(firmware))
++			} else {
++				firmware, err = cache.Get(&app.App, cache.PayloadKindFirmwareUpstream)
++				if err != nil {
++					return fmt.Errorf("could not get firmware: %w", err)
++				}
++			}
+ 		}
+ 
+ 		var bootloader []byte
+-		if hasBootloader {
++		if restoreFull && hasBootloader {
+ 			bootloader, err = cache.Get(&app.App, cache.PayloadKindBootloaderUpstream)
+ 			if err != nil {
+ 				return fmt.Errorf("could not get bootloader: %s", err)
+@@ -117,6 +210,23 @@ var restoreCmd = &cobra.Command{
+ 					fmt.Printf("SerialNumber: %s\n", di.SerialNumber)
+ 					fmt.Printf("     BuildID: %s\n", di.BuildID)
+ 				}
++				if restorePrepareOnly {
++					lastLBA, blockSize, capacityErr := h.ReadCapacity()
++					if capacityErr != nil {
++						slog.Warn("Could not read storage capacity", "err", capacityErr)
++					} else {
++						blocks := uint64(lastLBA) + 1
++						slog.Info("Storage capacity", "blocks", blocks, "block_size", blockSize, "bytes", blocks*uint64(blockSize))
++					}
++					slog.Info("Recovery mode ready; no device partitions were written")
++					return nil
++				}
++				if restoreBackupPath != "" {
++					if err := backupStorage(&h, restoreBackupPath); err != nil {
++						return err
++					}
++					return nil
++				}
+ 
+ 				if restoreFull {
+ 					partsize := len(firmware)
+diff --git a/cmd/wInd3x/main.go b/cmd/wInd3x/main.go
+index 3919635..3f01609 100644
+--- a/cmd/wInd3x/main.go
++++ b/cmd/wInd3x/main.go
+@@ -35,6 +35,9 @@ func main() {
+ 	decryptCmd.Flags().StringVarP(&decryptRecovery, "recovery", "r", "", "EXPERIMENTAL: Path to temporary file used for recovery when restarting the transfer")
+ 	restoreCmd.Flags().BoolVarP(&restoreFull, "full", "f", false, "Perform full restore, including repartition and bootloader install. If true, you will have to manually reformat the main partition as FAT32, otherwise the device will seem bricked.")
+ 	restoreCmd.Flags().StringVarP(&restoreVersion, "version", "V", "current", "Restore to some older version instead of 'current' from Apple. Use 'list' to show available.")
++	restoreCmd.Flags().StringVar(&restoreFirmwarePath, "firmware", "", "Write this local Firmware.MSE instead of stock firmware (non-full restore preserves the data partition).")
++	restoreCmd.Flags().BoolVar(&restorePrepareOnly, "prepare-only", false, "Enter recovery/disk mode and print device information without writing any partition.")
++	restoreCmd.Flags().StringVar(&restoreBackupPath, "backup", "", "Read the complete device storage to this new image file without writing the device.")
+ 	mseExtractCmd.Flags().StringVarP(&extractDir, "out", "o", "", "Directory to extract to (default: current working directory)")
+ 	rootCmd.CompletionOptions.DisableDefaultCmd = true
+ 	rootCmd.PersistentFlags().BoolVarP(&verboseLog, "verbose", "v", false, "Enable verbose debug logging")

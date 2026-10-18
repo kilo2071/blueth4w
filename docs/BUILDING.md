@@ -11,6 +11,9 @@ The repo ships **no firmware**. You build the patched firmware from your own sto
 - `arm-none-eabi-binutils` (for `arm-none-eabi-objcopy`)
   - Fedora: `sudo dnf install arm-none-eabi-binutils-cs`
   - macOS: `brew install arm-none-eabi-binutils` (the script finds it in the Cellar if not linked)
+- `arm-none-eabi-gcc` (the linker for the exploit shellcode)
+  - Fedora: `sudo dnf install arm-none-eabi-gcc-cs` · Debian/Ubuntu: `sudo apt install gcc-arm-none-eabi`
+  - macOS: `brew install arm-none-eabi-gcc`
 - `fontforge`
   - Fedora: `sudo dnf install fontforge` · macOS: `brew install fontforge`
 - `python3` (3.12 recommended; **3.14 breaks the `fs` library** the font tools use; the build
@@ -18,8 +21,9 @@ The repo ships **no firmware**. You build the patched firmware from your own sto
 
 **Flash** (Linux only, x86-64; Fedora tested):
 - `sudo dnf install libusbx usbutils`
-- Either `go` (the installer builds `wInd3x` from source) or a prebuilt `wInd3x` (set
-  `WIND3X=/path/to/wInd3x`)
+- Either `go` (the installer builds `wInd3x` from source and applies `src/wind3x_nano7.patch`,
+  which adds `restore --firmware` and `--backup`) or a prebuilt `wInd3x` that already includes
+  that patch (set `WIND3X=/path/to/wInd3x`; stock wInd3x will not work)
 
 ## Build
 
@@ -46,11 +50,19 @@ release/build.sh --ipsw /path/to/iPod_1.0.4_37A40005.ipsw --out ./Firmware-stock
    **stays** black. `lsusb` should show `05ac:1234`. (Use a **USB-A to Lightning** cable; a USB-C
    to Lightning cable did not work for me. A black screen that then shows the Apple logo means it
    rebooted, try again.)
-2. ```sh
+2. Back up the whole device first:
+   ```sh
+   sudo release/install.sh --backup ./ipod-backup.img
+   ```
+   This only reads; nothing is written to the nano. The image is the size of the iPod's storage
+   (about 16 GB), so make sure the disk has room, and keep it somewhere safe. The script refuses
+   to overwrite an existing file.
+3. Put the nano in DFU again, then flash:
+   ```sh
    sudo release/install.sh --mse ./Firmware-nano7-btfix.MSE
    ```
    This is a **non-full** restore, so your music/data partition is left alone.
-3. The nano reboots. Connect AirPods Pro 2/3 and play. Audio works, and persists across reboots.
+4. The nano reboots. Connect AirPods Pro 2/3 and play. Audio works, and persists across reboots.
 
 ## Revert to stock
 

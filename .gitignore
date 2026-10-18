@@ -3,6 +3,7 @@
 *.MSE
 *.ipsw
 *.img1
+*.img
 *.otf
 Helvetica*.ttf
 *.bin

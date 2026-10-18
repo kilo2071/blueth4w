@@ -46,8 +46,13 @@ OBJCOPY=$(command -v arm-none-eabi-objcopy || true)
 [[ -z $OBJCOPY ]] && for d in /opt/homebrew/Cellar/arm-none-eabi-binutils/*/bin /usr/bin; do
   [[ -x $d/arm-none-eabi-objcopy ]] && OBJCOPY=$d/arm-none-eabi-objcopy && break; done
 [[ -n $OBJCOPY ]] || { echo "MISSING: arm-none-eabi-objcopy (arm-none-eabi-binutils)" >&2; MISS=1; }
+# the shellcode crates link with arm-none-eabi-gcc (their .cargo/config.toml)
+ARMGCC=$(command -v arm-none-eabi-gcc || true)
+[[ -z $ARMGCC ]] && for d in /opt/homebrew/Cellar/arm-none-eabi-gcc/*/bin /usr/bin; do
+  [[ -x $d/arm-none-eabi-gcc ]] && ARMGCC=$d/arm-none-eabi-gcc && break; done
+[[ -n $ARMGCC ]] || { echo "MISSING: arm-none-eabi-gcc (arm-none-eabi-gcc)" >&2; MISS=1; }
 [[ $MISS == 0 ]] || { echo "install the missing dependencies and re-run." >&2; exit 1; }
-export PATH="$(dirname "$OBJCOPY"):$PATH"
+export PATH="$(dirname "$OBJCOPY"):$(dirname "$ARMGCC"):$PATH"
 rustup target add thumbv6m-none-eabi >/dev/null 2>&1 || true
 
 BUILD="$REPO/.build"; mkdir -p "$BUILD"
@@ -71,6 +76,8 @@ if [[ ! -d $SRC ]]; then
   git -C "$SRC" apply "$REPO/src/ipod_sun_nano7_104.patch"
 fi
 TOOL="$SRC/untether/ipod_sun_untethered"
+# the patch declares `mod bt_patch`; the module source lives in this repo
+cp "$REPO/src/payload_bt_patch.rs" "$TOOL/src/payload/bt_patch.rs"
 
 # ---- carrier font from YOUR firmware ----
 say "extracting Helvetica from your IPSW and building the CFF carrier"

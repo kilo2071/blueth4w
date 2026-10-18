@@ -54,11 +54,15 @@ of the stock 1.0.4 IPSW. Nothing here redistributes Apple's code.
 release/build.sh --ipsw /path/to/iPod_1.0.4_37A40005.ipsw --out ./Firmware-nano7-btfix.MSE
 
 # 2. Put the nano in DFU: hold Home + Sleep/Wake ~10s until the screen is black and STAYS black
-#    (`lsusb` should show 05ac:1234), then on Linux:
+#    (`lsusb` should show 05ac:1234), then on Linux back up the whole device first
+#    (read-only, writes an image the size of the iPod's storage, about 16 GB):
+sudo release/install.sh --backup ./ipod-backup.img
+
+# 3. Put the nano in DFU again and flash:
 sudo release/install.sh --mse ./Firmware-nano7-btfix.MSE          # flash the fix
 #    (to revert: build a stock MSE from the IPSW and: sudo release/install.sh --mse <stock>.MSE)
 
-# 3. The nano reboots. Connect your AirPods Pro 2/3 and play. Audio works, and survives reboots.
+# 4. The nano reboots. Connect your AirPods Pro 2/3 and play. Audio works, and survives reboots.
 ```
 
 Full build/flash detail, dependencies, and how to revert: [docs/BUILDING.md](docs/BUILDING.md).
@@ -109,4 +113,6 @@ entirely on top of them.
 
 The original code here (the payload, the patch, the tools, the scripts) is MIT, see [LICENSE](LICENSE).
 Third-party components keep their own licenses and are **not** vendored here; the build fetches them.
+The one exception is `src/wind3x_nano7.patch` (the wInd3x patch from nano7-untethered that adds
+`restore --firmware` and `--backup`), which is a patch to wInd3x and is GPL-2.0 like wInd3x.
 No Apple material is included or redistributed.
