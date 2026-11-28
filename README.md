@@ -66,6 +66,7 @@ sudo release/install.sh --mse ./Firmware-nano7-btfix.MSE          # flash the fi
 ```
 
 Full build/flash detail, dependencies, and how to revert: [docs/BUILDING.md](docs/BUILDING.md).
+For a beginner-friendly walkthrough on Fedora 44, see [oggnir’s installation guide](https://github.com/oggnir/ipodnano-airpodspro-fix).
 
 ## How it works (short version)
 
